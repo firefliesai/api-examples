@@ -1,40 +1,55 @@
-/**
- * Get the summary of a meeting.
- *
- * API key: https://app.fireflies.ai/settings
- * Docs:    https://docs.fireflies.ai/graphql-api/query/transcript
- */
+// Get the summary of a meeting.
+//
+// Usage: FIREFLIES_API_KEY=your_key node index.js <transcriptId>
 
-const axios = require("axios");
+const API_KEY = process.env.FIREFLIES_API_KEY;
 
-const API_URL = "https://api.fireflies.ai/graphql";
-const API_KEY = "api_key_here";
-const TRANSCRIPT_ID = "your_transcript_id";
+async function fireflies(query, variables) {
+  const response = await fetch("https://api.fireflies.ai/graphql", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+  const { data, errors } = await response.json().catch(() => ({}));
 
-const query = /* GraphQL */ `
-  query Transcript($transcriptId: String!) {
-    transcript(id: $transcriptId) {
-      summary {
-        keywords
-        action_items
-        outline
-        shorthand_bullet
-        overview
-        bullet_gist
-        gist
-        short_summary
-      }
-    }
+  if (!response.ok || errors || !data) {
+    throw new Error(errors?.[0]?.message ?? `HTTP ${response.status}`);
   }
-`;
+  return data;
+}
 
-const variables = { transcriptId: TRANSCRIPT_ID };
+const [transcriptId] = process.argv.slice(2);
+if (!API_KEY || !transcriptId) {
+  console.error("Usage: FIREFLIES_API_KEY=your_key node index.js <transcriptId>");
+  process.exit(1);
+}
 
-axios
-  .post(
-    API_URL,
-    { query, variables },
-    { headers: { Authorization: `Bearer ${API_KEY}` } },
-  )
-  .then(({ data }) => console.log(JSON.stringify(data)))
-  .catch((error) => console.error(error));
+async function main() {
+  const { transcript } = await fireflies(
+    `query ($transcriptId: String!) {
+      transcript(id: $transcriptId) {
+        summary {
+          keywords
+          action_items
+          outline
+          shorthand_bullet
+          overview
+          bullet_gist
+          gist
+          short_summary
+        }
+      }
+    }`,
+    { transcriptId },
+  );
+
+  console.log(transcript.summary);
+}
+
+main().catch((error) => {
+  console.error("Error:", error.message);
+  process.exitCode = 1;
+});

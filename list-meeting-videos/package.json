@@ -2,13 +2,12 @@
   "name": "list-meeting-videos",
   "version": "1.0.0",
   "private": true,
-  "description": "List the video URL of each meeting",
+  "description": "Show which meetings have video",
   "main": "index.js",
   "scripts": {
     "start": "node index.js"
   },
-  "license": "ISC",
-  "dependencies": {
-    "axios": "^1.6.7"
+  "engines": {
+    "node": ">=18"
   }
 }

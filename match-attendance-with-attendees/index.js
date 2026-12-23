@@ -1,95 +1,83 @@
-/**
- * Match meeting attendance records to attendee emails.
- * This lets you attribute attendance to email addresses.
- *
- * API key: https://app.fireflies.ai/settings
- * Docs:    https://docs.fireflies.ai/graphql-api/query/transcript
- */
+// Match meeting attendance records to email addresses.
+//
+// Usage: FIREFLIES_API_KEY=your_key node index.js <transcriptId>
 
-const axios = require("axios");
-const { lowerCase } = require("lodash");
+const API_KEY = process.env.FIREFLIES_API_KEY;
 
-const API_URL = "https://api.fireflies.ai/graphql";
-const API_KEY = "api_key_here";
-const TRANSCRIPT_ID = "transcript_id_here";
+async function fireflies(query, variables) {
+  const response = await fetch("https://api.fireflies.ai/graphql", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+  const { data, errors } = await response.json().catch(() => ({}));
 
-const query = /* GraphQL */ `
-  query getTranscriptById {
-    transcript(id: "${TRANSCRIPT_ID}") {
-      meeting_attendance {
-        join_time
-        leave_time
-        name
-      }
-      meeting_attendees {
-        displayName
-        email
-        name
-      }
-    }
+  if (!response.ok || errors || !data) {
+    throw new Error(errors?.[0]?.message ?? `HTTP ${response.status}`);
   }
-`;
-
-async function fetchTranscript() {
-  try {
-    const response = await axios.post(
-      API_URL,
-      { query },
-      { headers: { Authorization: `Bearer ${API_KEY}` } },
-    );
-    return response.data;
-  } catch (error) {
-    console.error("Error fetching data:", error.message);
-    console.error("Response data:", error.response?.data);
-    console.error("Response status:", error.response?.status);
-  }
+  return data;
 }
 
-function findAttendee(record, attendees) {
-  const recordName = lowerCase(record.name || "");
-
-  // Attempt 1: match by full name
-  const byName = attendees.find(
-    ({ displayName, name }) =>
-      lowerCase(displayName || name || "") === recordName,
-  );
-  if (byName) return byName;
-
-  // Attempt 2: match by email username
-  return attendees.find(({ email }) => {
-    const emailName = email?.split("@")[0];
-    return (
-      emailName &&
-      recordName.split(" ").some((part) => part.includes(lowerCase(emailName)))
-    );
-  });
-}
-
-function mergeAttendance(attendance, attendees) {
-  return attendance?.map((record) => {
-    const attendee = findAttendee(record, attendees);
-
-    return {
-      ...record,
-      email: attendee ? attendee.email : null,
-      matched: !!attendee,
-    };
-  });
+const [transcriptId] = process.argv.slice(2);
+if (!API_KEY || !transcriptId) {
+  console.error("Usage: FIREFLIES_API_KEY=your_key node index.js <transcriptId>");
+  process.exit(1);
 }
 
 async function main() {
-  const response = await fetchTranscript();
-  if (!response) throw new Error("No response from server");
+  const { transcript } = await fireflies(
+    `query ($transcriptId: String!) {
+      transcript(id: $transcriptId) {
+        meeting_attendance {
+          name
+          join_time
+          leave_time
+        }
+        meeting_attendees {
+          displayName
+          name
+          email
+        }
+      }
+    }`,
+    { transcriptId },
+  );
 
-  const { meeting_attendance, meeting_attendees } =
-    response?.data?.transcript ?? {};
-  const merged = mergeAttendance(meeting_attendance, meeting_attendees) ?? [];
+  const attendees = transcript.meeting_attendees ?? [];
 
-  console.log("Matched Participants:");
-  console.table(merged.filter((item) => item.matched));
+  const words = (value) => value?.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const sameWords = (a, b) => words(a).join("") === words(b).join("");
 
-  console.log("\nUnmatched Participants:");
-  console.table(merged.filter((item) => !item.matched));
+  // Matches by display name, then by email. Returns null if none or several match.
+  function findEmail(name) {
+    if (!words(name).length) return null;
+
+    let found = attendees.filter((a) => sameWords(a.displayName ?? a.name, name));
+    if (!found.length) {
+      found = attendees.filter((a) => {
+        const user = words(a.email?.split("@")[0]);
+        return (
+          user.length &&
+          (user.join("") === words(name).join("") ||
+            user.every((word) => words(name).includes(word)))
+        );
+      });
+    }
+    return found.length === 1 ? found[0].email : null;
+  }
+
+  console.table(
+    (transcript.meeting_attendance ?? []).map((item) => ({
+      ...item,
+      email: findEmail(item.name),
+    })),
+  );
 }
 
-main();
+main().catch((error) => {
+  console.error("Error:", error.message);
+  process.exitCode = 1;
+});

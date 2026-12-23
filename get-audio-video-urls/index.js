@@ -1,36 +1,47 @@
-/**
- * Get downloadable audio and video URLs for your meetings.
- *
- * API key: https://app.fireflies.ai/settings
- * Docs:    https://docs.fireflies.ai/
- */
+// Get downloadable audio and video URLs for up to 50 meetings.
+//
+// Usage: FIREFLIES_API_KEY=your_key node index.js
 
-const axios = require("axios");
+const API_KEY = process.env.FIREFLIES_API_KEY;
 
-const API_URL = "https://api.fireflies.ai/graphql";
-const API_KEY = "your_api_key_here";
+async function fireflies(query, variables) {
+  const response = await fetch("https://api.fireflies.ai/graphql", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+  const { data, errors } = await response.json().catch(() => ({}));
 
-const query = /* GraphQL */ `
-  query Transcripts($limit: Int, $skip: Int) {
-    transcripts(limit: $limit, skip: $skip) {
-      id
-      title
-      audio_url
-      video_url
-    }
+  if (!response.ok || errors || !data) {
+    throw new Error(errors?.[0]?.message ?? `HTTP ${response.status}`);
   }
-`;
+  return data;
+}
 
-const variables = {
-  limit: 50, // Number of transcripts to fetch. Max allowed: 50
-  skip: 0,
-};
+if (!API_KEY) {
+  console.error("Usage: FIREFLIES_API_KEY=your_key node index.js");
+  process.exit(1);
+}
 
-axios
-  .post(
-    API_URL,
-    { query, variables },
-    { headers: { Authorization: `Bearer ${API_KEY}` } },
-  )
-  .then(({ data }) => console.log(JSON.stringify(data)))
-  .catch((error) => console.log(error.response.data.errors[0].message));
+async function main() {
+  const { transcripts } = await fireflies(
+    `query {
+      transcripts(limit: 50) {
+        id
+        title
+        audio_url
+        video_url
+      }
+    }`,
+  );
+
+  console.log(transcripts);
+}
+
+main().catch((error) => {
+  console.error("Error:", error.message);
+  process.exitCode = 1;
+});

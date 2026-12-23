@@ -1,6 +1,2 @@
 node_modules/
 .env
-
-# Output of fetch-meetings-for-multiple-users
-RESULTS_*.json
-ERRORS_*.json

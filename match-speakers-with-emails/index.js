@@ -1,84 +1,82 @@
-/**
- * Match meeting speakers to attendee emails.
- * This lets you attribute sentences to email addresses using speaker_id.
- *
- * API key: https://app.fireflies.ai/settings
- * Docs:    https://docs.fireflies.ai/graphql-api/query/transcript
- */
+// Match meeting speakers to email addresses.
+//
+// Usage: FIREFLIES_API_KEY=your_key node index.js <transcriptId>
 
-const axios = require("axios");
-const { lowerCase } = require("lodash");
+const API_KEY = process.env.FIREFLIES_API_KEY;
 
-const API_URL = "https://api.fireflies.ai/graphql";
-const API_KEY = "api_key_here";
-const TRANSCRIPT_ID = "transcript_id_here";
-
-const query = /* GraphQL */ `
-  query Transcripts {
-    transcript(id: "${TRANSCRIPT_ID}") {
-      meeting_attendees {
-        displayName
-        email
-      }
-      speakers {
-        id
-        name
-      }
-    }
-  }
-`;
-
-async function fetchTranscript() {
-  try {
-    const response = await axios.post(
-      API_URL,
-      { query },
-      { headers: { Authorization: `Bearer ${API_KEY}` } },
-    );
-    return response.data;
-  } catch (error) {
-    console.error(error);
-  }
-}
-
-function findSpeaker(attendee, speakers) {
-  // Attempt 1: match by display name
-  const byName = speakers.find(({ name }) => name === attendee.displayName);
-  if (byName) return byName;
-
-  // Attempt 2: match by email username
-  const emailName = attendee.email?.split("@")[0];
-  return speakers.find(({ name }) =>
-    lowerCase(name)
-      .split(" ")
-      .some((part) => part.includes(lowerCase(emailName))),
-  );
-}
-
-function mergeSpeakers(speakers, attendees) {
-  return attendees?.map((attendee) => {
-    const speaker = findSpeaker(attendee, speakers);
-
-    return {
-      ...attendee,
-      id: speaker ? speaker.id : null,
-      name: speaker ? speaker.name : null,
-      matched: !!speaker,
-    };
+async function fireflies(query, variables) {
+  const response = await fetch("https://api.fireflies.ai/graphql", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ query, variables }),
   });
+  const { data, errors } = await response.json().catch(() => ({}));
+
+  if (!response.ok || errors || !data) {
+    throw new Error(errors?.[0]?.message ?? `HTTP ${response.status}`);
+  }
+  return data;
+}
+
+const [transcriptId] = process.argv.slice(2);
+if (!API_KEY || !transcriptId) {
+  console.error("Usage: FIREFLIES_API_KEY=your_key node index.js <transcriptId>");
+  process.exit(1);
 }
 
 async function main() {
-  const response = await fetchTranscript();
-  if (!response) throw new Error("No response from the server");
+  const { transcript } = await fireflies(
+    `query ($transcriptId: String!) {
+      transcript(id: $transcriptId) {
+        speakers {
+          id
+          name
+        }
+        meeting_attendees {
+          displayName
+          name
+          email
+        }
+      }
+    }`,
+    { transcriptId },
+  );
 
-  const { speakers, meeting_attendees } = response?.data?.transcript;
-  const merged = mergeSpeakers(speakers, meeting_attendees) ?? [];
-  const matched = merged
-    .filter((item) => item.matched)
-    .sort((a, b) => a.id - b.id);
+  const attendees = transcript.meeting_attendees ?? [];
 
-  console.log("Matched Speakers: ", matched);
+  const words = (value) => value?.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const sameWords = (a, b) => words(a).join("") === words(b).join("");
+
+  // Matches by display name, then by email. Returns null if none or several match.
+  function findEmail(name) {
+    if (!words(name).length) return null;
+
+    let found = attendees.filter((a) => sameWords(a.displayName ?? a.name, name));
+    if (!found.length) {
+      found = attendees.filter((a) => {
+        const user = words(a.email?.split("@")[0]);
+        return (
+          user.length &&
+          (user.join("") === words(name).join("") ||
+            user.every((word) => words(name).includes(word)))
+        );
+      });
+    }
+    return found.length === 1 ? found[0].email : null;
+  }
+
+  console.table(
+    (transcript.speakers ?? []).map((item) => ({
+      ...item,
+      email: findEmail(item.name),
+    })),
+  );
 }
 
-main();
+main().catch((error) => {
+  console.error("Error:", error.message);
+  process.exitCode = 1;
+});

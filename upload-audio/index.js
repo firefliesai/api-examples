@@ -1,45 +1,48 @@
-/**
- * Upload an audio file for transcription.
- *
- * API key: https://app.fireflies.ai/integrations/custom/fireflies
- * Docs:    https://docs.fireflies.ai/graphql-api/mutation/upload-audio
- */
+// Upload an audio file, by public URL, for transcription.
+//
+// Usage: FIREFLIES_API_KEY=your_key node index.js <audioUrl> <title>
 
-const axios = require("axios");
+const API_KEY = process.env.FIREFLIES_API_KEY;
 
-const API_URL = "https://api.fireflies.ai/graphql";
-const API_KEY = "your_api_key_here";
-
-const input = {
-  webhook: "https://your_webhook_url",
-  url: "https://your_audio_url",
-  title: "file_title",
-  attendees: [
-    {
-      displayName: "attendee_name",
-      email: "attendee_email",
-      phoneNumber: "attendee_phone",
+async function fireflies(query, variables) {
+  const response = await fetch("https://api.fireflies.ai/graphql", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${API_KEY}`,
+      "Content-Type": "application/json",
     },
-  ],
-};
-
-const query = /* GraphQL */ `
-  mutation ($input: AudioUploadInput) {
-    uploadAudio(input: $input) {
-      success
-      title
-      message
-    }
-  }
-`;
-
-axios
-  .post(
-    API_URL,
-    { query, variables: { input } },
-    { headers: { Authorization: `Bearer ${API_KEY}` } },
-  )
-  .then(({ data }) => console.log("Response:", JSON.stringify(data)))
-  .catch((error) => {
-    console.error("Error:", error?.response?.data?.errors || "Unknown error");
+    body: JSON.stringify({ query, variables }),
   });
+  const { data, errors } = await response.json().catch(() => ({}));
+
+  if (!response.ok || errors || !data) {
+    throw new Error(errors?.[0]?.message ?? `HTTP ${response.status}`);
+  }
+  return data;
+}
+
+const [audioUrl, title] = process.argv.slice(2);
+if (!API_KEY || !audioUrl || !title) {
+  console.error("Usage: FIREFLIES_API_KEY=your_key node index.js <audioUrl> <title>");
+  process.exit(1);
+}
+
+async function main() {
+  const { uploadAudio } = await fireflies(
+    `mutation ($input: AudioUploadInput) {
+      uploadAudio(input: $input) {
+        success
+        title
+        message
+      }
+    }`,
+    { input: { url: audioUrl, title } },
+  );
+
+  console.log(uploadAudio);
+}
+
+main().catch((error) => {
+  console.error("Error:", error.message);
+  process.exitCode = 1;
+});
